@@ -34,14 +34,14 @@ python scan.py app.py --ai ollama                     # add AI comments (see bel
 
 ## What it finds
 
-38 rule categories, grouped by what they need:
+41 rule categories, grouped by what they need:
 
 | Kind | Examples | How it is found |
 |---|---|---|
 | Injection | SQL, OS command, `eval`, deserialization (pickle, `ObjectInputStream`, `BinaryFormatter`, `unserialize`, `Marshal`), path traversal, SSRF, open redirect, XSS, template injection, NoSQL operator injection, XXE, prompt injection into LLM calls | **Data flow**: a value from the request has to reach the dangerous call. Sanitisers (`int()`, `shlex.quote`, `secure_filename`, `html.escape`, ...) remove only the risks they protect against. |
-| Access control and business logic | Missing ownership check (IDOR / BOLA), client-controlled amount, check-then-act race (double refund, double redeem), unauthenticated writes, mass assignment | **Handler analysis**: for each request handler, what is loaded by a client-supplied id, who is the caller, what is compared, what is validated, what is atomic. |
+| Access control and business logic | Missing ownership check (IDOR / BOLA), client-controlled amount and price, role/admin flag trusted from the request, unrestricted file upload, check-then-act race (double refund, double redeem), unlocked shared variable (double spend), unauthenticated reads and writes by id, mass assignment | **Handler analysis**: for each request handler, what is loaded by a client-supplied id, who is the caller, what is compared, what is validated, what is atomic. |
 | Configuration and crypto | CORS `*` with credentials, cookies without HttpOnly/Secure, CSRF off, debug on, TLS verification off, weak hashes (MD5/SHA-1), ECB/DES, short RSA keys, predictable random for tokens, timing-unsafe secret comparison, JWT without signature check, hardcoded secrets (and key formats such as AWS/GitHub/Slack/Stripe keys) | Patterns on code with comments and string contents removed. |
-| Memory safety (C/C++) | `gets`, `strcpy`/`strcat`/`sprintf`, `scanf("%s")`, format-string bugs, `mktemp` | Patterns. |
+| Memory safety (C/C++) | `gets`, `strcpy`/`strcat`/`sprintf`, `scanf("%s")`, format-string bugs, `mktemp` | Patterns, plus a small cross-function trace: data read with `fgets`/`read`/`scanf` that is passed into a function which `strcpy`s it into a smaller array. |
 
 Each finding carries a CWE, an OWASP Top 10 category, a severity, a **confidence** and a fix:
 
@@ -89,17 +89,22 @@ the verdict is checked against an allow-list, and text is length-limited before 
 
 ## How accurate is it?
 
-Two labelled sets live in [benchmark/](benchmark/). A line ending in `VULN: rule` must be reported with that rule on that line; any other finding is a false positive.
-Only medium and high confidence findings count. Reproduce with `python benchmark/eval.py` and `python benchmark/eval.py --holdout`.
+Four labelled sets live in [benchmark/](benchmark/). A line ending in `VULN: rule` must be reported with that rule on that line; any other finding is a false positive.
+Only medium and high confidence findings count. Reproduce with `python benchmark/eval.py` `python benchmark/eval.py --holdout`, `--reported` and `--folder variants`.
 
 | Set | Cases (expected findings) | Found | False positives |
 |---|---|---|---|
 | Regression corpus (`benchmark/cases`, Python 28, JS 21, Java 12, Go 9, PHP 12, Ruby 14, C# 10, C 6) | 112 | 112 | 0 |
 | Held-out set (`benchmark/holdout`), **first run** before any fix | 39 | 35 | 3 |
-| Same held-out set after I fixed what it exposed | 39 | 39 | 0 |
+| Same held-out set after I fixed what it exposed (now 40: one real finding it had not been labelled with) | 40 | 40 | 0 |
+| **Ten simple samples a user reported** (`benchmark/reported`: IDOR, SQLi, role trust, upload, race, mass assignment, price, strcpy, SSRF, JWT), first run | 14 labelled findings in 10 files | 4 of 10 files fully found, 2 partly (PHP: only path traversal; Ruby: missing auth but not the privilege angle), 4 missed | 0 (the safe parameterised-SQL sample stayed quiet) |
+| Same ten after I fixed what they exposed | 14 | 14 | 0 |
+| Variants of those classes in other languages/frameworks (`benchmark/variants`), written after the fixes, **first run** | 25 | 23 | 2 |
+| Same variants after fixing | 25 | 25 | 0 |
 
 Read these numbers with care. I wrote both sets myself, next to the rules; the regression corpus was used to tune them, and the held-out set stopped being independent the moment I fixed its misses.
-The honest figure for new code is the first held-out run: 35 of 39 expected findings (recall 0.90) and 3 false positives (precision 0.92), on 39 cases I thought of.
+The ten reported samples were a real failure: the first scan fully found 4 of 10 (SQL injection, SSRF, JWT, C `strcpy`), half of the PHP and Ruby cases, and missed
+the rest, because the logic checks only fired on narrow shapes (a payment verb, a logged-in user, a route annotation). The cause and fix are in the commit history. The honest figure for new code is the first held-out run: 35 of 39 expected findings (recall 0.90) and 3 false positives (precision 0.92), on 39 cases I thought of.
 That says nothing about how it behaves on a large real project, and the tests only keep the same cases from regressing (`tests/test_benchmark.py`).
 The claim I can make is narrower: it catches the flaw classes above in the shapes covered here, and it explains each finding well enough that you can judge it quickly.
 
