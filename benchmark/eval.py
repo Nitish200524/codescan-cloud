@@ -9,6 +9,7 @@ cases. They are NOT an estimate of accuracy on other people's code.
 
     python benchmark/eval.py            # table
     python benchmark/eval.py --holdout  # the held-out set
+    python benchmark/eval.py --reported # simple samples a user reported as missed (first run: 4 of 10 fully found)
     python benchmark/eval.py --json     # machine-readable
 """
 import json
@@ -57,7 +58,7 @@ def pr(d):
 
 
 if __name__ == '__main__':
-    folder = 'holdout' if '--holdout' in sys.argv else 'cases'
+    folder = 'holdout' if '--holdout' in sys.argv else 'reported' if '--reported' in sys.argv else sys.argv[sys.argv.index('--folder') + 1] if '--folder' in sys.argv else 'cases'
     per, totals, detail = evaluate(folder=folder)
     if '--json' in sys.argv:
         print(json.dumps({'per_language': per, 'total': totals, **detail}, indent=2))

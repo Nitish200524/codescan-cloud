@@ -23,3 +23,15 @@ def test_heldout_set_stays_clean():
     per, totals = check("holdout")
     p, r = pr(totals)
     assert p == 1.0 and r == 1.0
+
+
+def test_user_reported_samples_are_all_found():
+    """Ten textbook samples a user reported as slipping through (first run: only 4 of 10 were fully found)."""
+    per, totals = check("reported")
+    assert totals["tp"] == 14
+
+
+def test_variants_of_the_reported_classes():
+    """Same bug classes in other frameworks/languages, written after the fixes; includes safe twins that must stay quiet."""
+    per, totals = check("variants")
+    assert totals["tp"] == 25
