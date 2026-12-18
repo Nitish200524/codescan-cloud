@@ -35,7 +35,11 @@ def analyze(code, language):
     """Raises SyntaxError for Python that does not parse."""
     if language == 'python':
         from .pyanalyzer import Analyzer
-        return Analyzer(code).run() + _python_token_secrets(code)
+        out = Analyzer(code).run() + _python_token_secrets(code)
+        lines = code.splitlines()
+        from . import semantic
+        semantic.python_extras(code, lines, lambda rule, line, **kw: out.append(make(rule, line, lines, language='python', **kw)))
+        return out
     from .generic import analyze_generic
     return analyze_generic(code, language)
 

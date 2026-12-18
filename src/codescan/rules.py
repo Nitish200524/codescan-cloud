@@ -18,7 +18,7 @@ _CWE_OWASP = {
     'CWE-732': 'A01', 'CWE-942': 'A05', 'CWE-489': 'A05', 'CWE-1004': 'A05', 'CWE-614': 'A05', 'CWE-209': 'A04', 'CWE-472': 'A04',
     'CWE-367': 'A04', 'CWE-362': 'A04', 'CWE-840': 'A04', 'CWE-915': 'A08', 'CWE-502': 'A08', 'CWE-347': 'A02', 'CWE-327': 'A02',
     'CWE-328': 'A02', 'CWE-330': 'A02', 'CWE-326': 'A02', 'CWE-208': 'A02', 'CWE-798': 'A07', 'CWE-295': 'A07', 'CWE-918': 'A10',
-    'CWE-1427': 'LLM01', 'CWE-120': 'MEM', 'CWE-134': 'MEM', 'CWE-676': 'MEM', 'CWE-1327': 'A05',
+    'CWE-1427': 'LLM01', 'CWE-120': 'MEM', 'CWE-134': 'MEM', 'CWE-676': 'MEM', 'CWE-1327': 'A05', 'CWE-807': 'A01', 'CWE-434': 'A04',
 }
 
 
@@ -31,7 +31,7 @@ def _r(title, cwe, sev, why, fix):
 
 
 R = {
-    'sql': _r('SQL Injection', 'CWE-89', 'High',
+    'sql': _r('SQL Injection', 'CWE-89', 'Critical',
               'The query text is assembled with string formatting or concatenation, so any value inside it is parsed as SQL. '
               "An attacker sends `1 OR 1=1` (read every row) or `1; DROP TABLE users` instead of a normal value.",
               'Use parameterised queries: cur.execute("... WHERE id=%s", (uid,)). Never build SQL text from values.'),
@@ -72,7 +72,7 @@ R = {
     'ssti': _r('Server-Side Template Injection', 'CWE-1336', 'High',
                'A template is compiled from text that includes outside data, so the attacker writes template code (e.g. `{{ cycler.__init__.__globals__ ... }}`) that runs on the server.',
                'Never build template source from outside data. Pass values as template variables to a fixed template file.'),
-    'jwt': _r('JWT Signature Not Verified', 'CWE-347', 'High',
+    'jwt': _r('JWT Signature Not Verified', 'CWE-347', 'Critical',
               'If the token signature is not checked (or the algorithm "none" is accepted), anyone can forge a token with any user id or role.',
               'Always verify the signature and pin the algorithms, e.g. jwt.decode(t, key, algorithms=["HS256"]).'),
     'tmp': _r('Insecure Temporary File', 'CWE-377', 'Medium',
@@ -147,6 +147,18 @@ R = {
     'fmtstr': _r('Format String Vulnerability', 'CWE-134', 'High',
                  'Outside data is used as the printf format string, so `%x`/`%n` in it read or write memory.',
                  'Use a constant format string: printf("%s", input).'),
+    'authzbypass': _r('Access Decided By Client-Supplied Value', 'CWE-807', 'Critical',
+                      'A role / privilege flag is read from the request (query string, body, header or cookie) and then used to decide whether the caller is an admin. '
+                      'The caller controls that value, so anyone can grant themselves access by sending `?role=admin`.',
+                      'Take the identity and role from the server-side session or a verified token (signature checked), never from a field the caller can set.'),
+    'upload': _r('Unrestricted File Upload', 'CWE-434', 'High',
+                 'An uploaded file is saved without checking its extension / type, and the file name comes from the client. '
+                 'An attacker can upload a script (.php, .jsp, .aspx) and run it, overwrite files with `../` in the name, or fill the disk.',
+                 'Allow-list extensions and content types, generate the stored name yourself (random id), store outside the web root, limit the size, and never execute uploads.'),
+    'price': _r('Client-Controlled Price', 'CWE-472', 'High',
+                'The price / total of an order is taken from the request body instead of being looked up on the server, so the buyer decides what to pay '
+                '(price 0.01, negative quantity, large discount).',
+                'Receive only the product id and a validated quantity (1..max); read the price from your database and compute the total on the server.'),
     'unsafeapi': _r('Dangerous API Use', 'CWE-676', 'Medium',
                     'This API is known to be hard to use safely.', 'Use the safer alternative described in the finding.'),
 }

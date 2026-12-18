@@ -13,7 +13,7 @@ Findings from this engine are 'medium' confidence unless a tainted value visibly
 """
 import re
 
-from . import lexer
+from . import lexer, semantic
 from .finding import make
 from .specs import SPECS, FIXES, SECRET_FORMATS
 
@@ -24,6 +24,8 @@ SQL_WORDS = re.compile(r'@SQL@')
 KEYWORDS = {'return', 'if', 'else', 'while', 'for', 'new', 'throw', 'await', 'yield', 'case', 'echo', 'print', 'raise', 'in'}
 CONTROL = re.compile(r'^\s*(?:\}\s*)?(?:if|for|while|switch|catch|else|return|do|try|using|lock|foreach|elseif|unless|until|case|when|synchronized|finally)\b')
 MAX_STMTS = 20000
+MULTI = re.compile(r'^\s*(\$?[A-Za-z_]\w*)\s*,\s*\$?[A-Za-z_]\w*\s*(:=|=(?![=~>]))\s*(.+)$', re.S)
+DESTRUCT = re.compile(r'^\s*(?:const|let|var)\s*\{([^}]*)\}\s*=\s*(.+)$', re.S)
 # constructors / path builders: the object they return still carries the taint into the call that finally uses it
 PASS_THROUGH = re.compile(r'path\.(?:join|resolve)|filepath\.Join|Path\.Combine|File\.(?:join|expand_path)|new\s+File\b|Paths\.get|Path\.of|new\s+(?:[\w.]+\.)?URL\b|new\s+Uri\b|URI\.create|new\s+\w*Command\b|new\s+ProcessBuilder|HttpRequestMessage|new\s+Http(?:Get|Post)|\.CommandText|ProcessStartInfo|\.(?:FileName|Arguments)\s*=|new\s+(?:FileInputStream|FileReader|FileOutputStream)')
 CONSUMER_RULES = {'sql', 'cmd', 'path', 'ssrf', 'eval', 'pickle', 'nosql', 'xxe'}
@@ -217,6 +219,14 @@ class Generic:
 
     # ---- binding ------------------------------------------------------------------------------
     def bind(self, region, line, text):
+        text = self.norm(text)
+        dm = DESTRUCT.match(text) if self.js else None
+        if dm and self.source_in(dm.group(2)):
+            for part in dm.group(1).split(','):
+                nm = re.split(r'[:=]', part.strip())[-1 if ':' in part else 0].strip()
+                if re.fullmatch(r'[A-Za-z_$][\w$]*', nm or '-'):
+                    region.env[nm] = {'steps': [(line, f'`{dm.group(2).strip()[:40]}` (user-controlled input)'), (line, f'assigned to `{nm}`')], 'clean': set(), 'obj': False}
+            return
         m = ASSIGN.match(text)
         if not m:
             return
@@ -253,6 +263,11 @@ class Generic:
             if rx.search(rhs):
                 t['clean'].add(rule)
         region.env[name] = t
+
+    @staticmethod
+    def norm(text):
+        m = MULTI.match(text)
+        return f'{m.group(1)} {m.group(2)} {m.group(3)}' if m and '(' not in m.group(1) else text
 
     # ---- function / region detection --------------------------------------------------------------
     def match_func(self, text, next_open):
@@ -332,6 +347,7 @@ class Generic:
         depth = 0
         top = Region('<file>', 1, -1)
         stack = [top]
+        self.top = top
         done = []
         n = len(self.stmts)
         for i, (line, text) in enumerate(self.stmts):
@@ -410,6 +426,14 @@ class Generic:
                 self.logic(r)
             except Exception:  # nosec B110 - analysis must survive odd input
                 pass
+            try:
+                semantic.region_checks(self, r)
+            except Exception:  # nosec B110 - analysis must survive odd input
+                pass
+        try:
+            semantic.c_overflow(self)
+        except Exception:  # nosec B110 - analysis must survive odd input
+            pass
         return self.findings
 
     # ---- per statement ------------------------------------------------------------------------
@@ -425,7 +449,7 @@ class Generic:
                     self.check_sink(region, rule, opts, m, line, text, raw)
                 except Exception:  # nosec B112 - analysis must survive odd input
                     continue
-        am = ASSIGN.match(text)
+        am = ASSIGN.match(self.norm(text))
         consumer_hits = {r for r, passthru in self.stmt_hits.items() if r in CONSUMER_RULES and not passthru}
         if consumer_hits and am:
             region.env.pop(am.group(1), None)         # the result of a query / command / read is not request data
@@ -434,6 +458,7 @@ class Generic:
             if am and self.stmt_hits and am.group(1) in region.env:
                 region.env[am.group(1)]['clean'] |= set(self.stmt_hits)    # report a flow once
         self.out_params(region, line, text)
+        semantic.visit(self, region, line, text, raw)
         self.collect_facts(region, line, text)
         for rule, rx, detail in sp['lexical']:
             if rx.search(text):
@@ -559,7 +584,9 @@ class Generic:
             for a in argl:
                 tt = self.tainted(a, region.env, rule)
                 if tt is not None and (self.is_obj(a) or (re.fullmatch(r'[A-Za-z_$]\w*', a.strip() or '-') and tt.get('obj'))):
-                    self.hit(rule, line, tt, msg, text, 'medium')
+                    privileged = bool(re.search(r'user|account|member|profile|admin|customer|employee|role', text + ' ' + region.header + ' ' + ' '.join(l['text'] for l in region.loads), re.I))
+                    self.hit(rule, line, tt, msg + (' Here the model holds identity data, so a client can send `role=admin` (privilege escalation) or change another account\'s fields.' if privileged else ''),
+                             text, 'medium', 'High' if privileged else None)
                     return
             return
         if t:
@@ -586,12 +613,12 @@ class Generic:
         names = [n for n in names if not n.startswith('@')]
         return bool(names) and all(env.get(n) is not None and rule in env[n]['clean'] for n in names)
 
-    def hit(self, rule, line, t, detail, text, confidence='high'):
+    def hit(self, rule, line, t, detail, text, confidence='high', severity=None):
         trace = []
         for ln, note in t['steps']:
             trace.append((line, f'`{str(note).strip()[:40]}` (user-controlled input)') if ln == 'source' else (ln, note))
         trace.append((line, 'reaches the dangerous call: ' + ' '.join(text.split())[:80]))
-        self.emit(rule, line, detail=detail, trace=trace, confidence=confidence)
+        self.emit(rule, line, detail=detail, trace=trace, confidence=confidence, **({'severity': severity} if severity else {}))
         self.stmt_hits[rule] = bool(PASS_THROUGH.search(getattr(self, 'cur_match', '')))
 
     # ---- facts and logic ---------------------------------------------------------------------
@@ -602,7 +629,7 @@ class Generic:
             args = call_args(text, m.end()) if text[m.end() - 1:m.end()] == '(' else text[m.end():]
             t = self.tainted(args, region.env, '*')
             if t is not None:
-                am = ASSIGN.match(text)
+                am = ASSIGN.match(self.norm(text))
                 region.loads.append(dict(line=line, text=text, var=am.group(1) if am else None, taint=t, args=args))
         mm = sp['money_rx'].search(text) if text != region.header else None
         if mm and text[mm.end() - 1:mm.end()] == '(':
@@ -634,16 +661,27 @@ class Generic:
             scoped = bool(sp['principal_rx'].search(ld['text']))
             owner_cmp = any(sp['owner_rx'].search(t) and sp['principal_rx'].search(self.raw(l)) and COMPARE.search(t) and not sp['effect_rx'].search(t)
                             for l, t in r.stmts if l != ld['line'])
-            if has_principal and not scoped and not owner_cmp and not admin:
+            catalog = bool(re.search(r'\b(?:Product|Category|Catalog|Article|Blog|Movie|Book|Course|Menu|Brand|Tag|Country|City|Genre)s?\b|productId|product_id', ld['text']))
+            if has_principal and not scoped and not owner_cmp and not admin and not catalog:
                 self.emit('bola', ld['line'], confidence='high' if (write and body_principal) else 'medium',
                           detail=f'`{" ".join(ld["text"].split())[:80]}` loads a record by an id taken from the request, and the handler runs for a logged-in user, '
                                  'but nothing compares the record\'s owner with that user. Any authenticated user can pass another user\'s id.',
                           trace=list(self._trace(ld['taint'], ld['line'])) + [(ld['line'], 'record loaded by that id with no ownership check afterwards')])
                 break
-            if not has_principal and write and not sp['public_rx'].search(r.name + ' ' + self.raw(r.line)):
-                self.emit('noauth', ld['line'], confidence='medium',
-                          detail=f'`{r.name}` changes data and loads a record by an id from the request, but no authenticated user is referenced anywhere in the handler or its file.',
+            public = bool(sp['public_rx'].search(r.name + ' ' + re.sub(r'\b(?:public|private|protected)\b', '', self.raw(r.line))))
+            owned = bool(semantic.OWNED_NOUN.search(ld['text'] + ' ' + r.name + ' ' + self.raw(r.line) + ' ' + r.header))
+            if not has_principal and write and not public:
+                self.emit('noauth', ld['line'], confidence='high' if owned else 'medium', **({'severity': 'High'} if owned else {}),
+                          detail=f'`{r.name}` changes or deletes a record chosen by an id from the request, but no authenticated user is referenced anywhere in the handler or its file. '
+                                 'Anyone who can reach the URL can do it, and nothing checks that the record belongs to the caller.',
                           trace=list(self._trace(ld['taint'], ld['line'])))
+                break
+            id_like = bool(re.search(r'\bid\b|_id\b|Id\b|ID\b|\[:id\]|\bfind\s*\(|\.findById|\bget\w*ById', ld['text'] + ' ' + ld['args']))
+            if not has_principal and not write and owned and id_like and not public and not admin:
+                self.emit('bola', ld['line'], confidence='medium',
+                          detail=f'`{r.name}` returns a record chosen by an id from the request, and neither authentication nor an ownership check exists in the handler or its file. '
+                                 'Anyone can read every record by counting ids (1, 2, 3 ...).',
+                          trace=list(self._trace(ld['taint'], ld['line'])) + [(ld['line'], 'record loaded and returned with no check of who is asking')])
                 break
         # 2. client-controlled money amount
         for mn in r.money:
