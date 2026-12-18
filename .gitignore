@@ -10,6 +10,7 @@ samconfig.toml
 # Env / secrets
 .env
 .env.*
+!.env.example
 *.pem
 # Editors / OS
 .vscode/

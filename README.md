@@ -1,104 +1,176 @@
-# CodeScan Cloud
+# CodeScan
 
-A serverless static application security testing (SAST) web app for Python code, built with AWS SAM.
-Paste or upload Python code and get a score out of 100 and a list of findings. Each finding has a severity,
-a CWE id, the offending line and a fix suggestion. Analysis uses Python's `ast` module, so it reads the code's
-structure instead of grepping text.
+A code reviewer that runs on your own machine. It reads Python, JavaScript, TypeScript, Java, Go, PHP, Ruby, C#, C and C++, follows
+untrusted input from where it enters to where it does damage, and checks the logic around it: who is allowed to call this,
+whose record is this, can the amount be changed, can it run twice. Every finding shows the line, why it breaks *here*, the path the
+data took, and suggested replacement code. An optional AI layer (a local model through Ollama, or an API key you supply) adds a second
+opinion on each finding. The same engine can also be deployed to AWS (optional, see [Run it in the cloud](#run-it-in-the-cloud-optional)).
 
-![Scan results](docs/screenshot-results.png)
+![Findings for a refund endpoint](docs/screenshot-refund.png)
 
-The screenshot is [examples/vulnerable.py](examples/vulnerable.py), a deliberately insecure sample, scanned in the UI.
+The sample is [examples/refund_api.py](examples/refund_api.py): a refund endpoint that looks fine and has three logic flaws no
+"dangerous function" rule can see.
 
-## What it detects
-Rules live in [src/scanner.py](src/scanner.py).
+## Run it locally
 
-| Rule | CWE | Severity |
+Needs Python 3.10 or newer. The scanner uses only the standard library, so there is nothing to install.
+
+```
+git clone https://github.com/Nitish200524/codescan-cloud
+cd codescan-cloud
+python local_server.py          # then open http://localhost:8000
+```
+
+Pick an example from the drop-down (or paste code, or drop up to 20 files on the page) and press **Scan**. Results can be exported as Markdown, JSON or SARIF.
+
+Command line, for scripts and CI:
+
+```
+python scan.py path/to/file_or_folder
+python scan.py src/ --format sarif > codescan.sarif   # for GitHub code scanning; also json and markdown
+python scan.py . --fail-on high                       # exit code 1 if a High (or worse) finding exists
+python scan.py app.py --ai ollama                     # add AI comments (see below)
+```
+
+## What it finds
+
+38 rule categories, grouped by what they need:
+
+| Kind | Examples | How it is found |
 |---|---|---|
-| SQL injection (`execute`/`executemany`/`raw` with a built string) | CWE-89 | High |
-| Command injection (`os.system`, `os.popen`, `subprocess.*` with `shell=True`, `subprocess.getoutput`) | CWE-78 | High |
-| Code injection (`eval`/`exec` on non-literal input) | CWE-95 | High |
-| Unsafe deserialization (`pickle`, `marshal`, `dill`, `jsonpickle`, `pandas.read_pickle`) | CWE-502 | High |
-| Unsafe YAML load (`yaml.load` without a safe loader, `yaml.unsafe_load`) | CWE-502 | Medium |
-| Possible path traversal (`open` / `flask.send_file` with a built path) | CWE-22 | Medium |
-| Weak hash (`hashlib.md5`, `hashlib.sha1`, `hashlib.new("md5")`) | CWE-327 | Medium |
-| TLS verification disabled (`verify=False`, `ssl._create_unverified_context`, `check_hostname = False`, `CERT_NONE`) | CWE-295 | High |
-| Debug mode (`.run(debug=True)`, `DEBUG = True`, `app.debug = True`) | CWE-489 | Medium |
-| Hardcoded secret (string assigned to a name like password/secret/token/api_key, also keyword arguments and dict keys) | CWE-798 | High |
-| Insecure randomness (`random.*` assigned to a token, secret, password, nonce, salt or similar) | CWE-330 | Medium |
-| Possible XSS (`render_template_string` / `Markup` on a built string, Jinja `autoescape=False`) | CWE-79 | Medium |
-| JWT signature not verified (`verify=False`, `verify_signature: False`, `algorithms=["none"]`) | CWE-347 | High |
-| Insecure temporary file (`tempfile.mktemp`) | CWE-377 | Medium |
-| World-writable file mode (`os.chmod`, `os.mkdir`, `os.makedirs`) | CWE-732 | Medium |
-| Possible SSRF (`requests`/`httpx`/`urllib` call with a built URL) | CWE-918 | Medium |
+| Injection | SQL, OS command, `eval`, deserialization (pickle, `ObjectInputStream`, `BinaryFormatter`, `unserialize`, `Marshal`), path traversal, SSRF, open redirect, XSS, template injection, NoSQL operator injection, XXE, prompt injection into LLM calls | **Data flow**: a value from the request has to reach the dangerous call. Sanitisers (`int()`, `shlex.quote`, `secure_filename`, `html.escape`, ...) remove only the risks they protect against. |
+| Access control and business logic | Missing ownership check (IDOR / BOLA), client-controlled amount, check-then-act race (double refund, double redeem), unauthenticated writes, mass assignment | **Handler analysis**: for each request handler, what is loaded by a client-supplied id, who is the caller, what is compared, what is validated, what is atomic. |
+| Configuration and crypto | CORS `*` with credentials, cookies without HttpOnly/Secure, CSRF off, debug on, TLS verification off, weak hashes (MD5/SHA-1), ECB/DES, short RSA keys, predictable random for tokens, timing-unsafe secret comparison, JWT without signature check, hardcoded secrets (and key formats such as AWS/GitHub/Slack/Stripe keys) | Patterns on code with comments and string contents removed. |
+| Memory safety (C/C++) | `gets`, `strcpy`/`strcat`/`sprintf`, `scanf("%s")`, format-string bugs, `mktemp` | Patterns. |
 
-Details of how it matches:
-- **Import aliases are resolved**, so `from hashlib import md5` and `import pickle as pk` are caught like the plain forms.
-- Strings count as "built at run time" only when part of them is not a constant (`"a" + "b"` and an f-string with no placeholders are fine).
-- Names ending in `_url`, `_path`, `_name` and similar are not treated as secrets. Secret values are never echoed back (`[secret hidden]`).
-- One finding per rule per line.
+Each finding carries a CWE, an OWASP Top 10 category, a severity, a **confidence** and a fix:
 
-Score = 100 minus 20 per High finding and 10 per Medium finding, floored at 0. At most 100 findings are returned.
+- **high**: a user-controlled value visibly reaches the sink, or the logic gap is shown in the handler.
+- **medium**: the pattern is dangerous but no user input was traced to it (for example a SQL string built with `+` from a variable the scanner cannot trace). Check where the value comes from.
+- **low**: a lead for a human (for example "an authenticated handler loads a record by id, but nothing shows the record is user-owned").
 
-## Try it locally (no AWS needed)
-```
-python local_server.py
-```
-Open http://localhost:8000 and paste code, or upload [examples/vulnerable.py](examples/vulnerable.py).
-[local_server.py](local_server.py) runs the same Lambda handler with scan history kept in memory. It is for local use only.
+The score is 100 minus 30/20/10/3 per Critical/High/Medium/Low finding (a low-confidence finding counts half), floored at 0. It is a quick summary, not a risk rating.
 
-## Architecture
+## How it works
+
+1. **Parse.** Python is parsed into a syntax tree with the standard `ast` module. The other languages go through a small lexer that removes comments
+   and string contents (so `"eval(x)"` in a string or a comment cannot trigger a rule), keeps interpolated expressions (`${x}`, `#{x}`, `$"{x}"`, `"$x"`)
+   visible as string building, and joins lines into statements.
+2. **Follow the data.** Each function is walked statement by statement. Request parameters, `request.*`, `$_GET`, `argv`, LLM replies and similar are *sources*;
+   a value that flows through assignments, string building and calls to other functions in the same file carries its path with it
+   (the "How the data gets there" box in the UI). Python also tracks helper functions across calls and return values.
+3. **Check the logic.** For every handler the analyzer asks the questions above and compares against what the code actually does,
+   for example whether any statement compares the loaded record's owner to the authenticated user, whether the amount is compared with a server-side value,
+   whether the state change is a single conditional update.
+4. **Suggest a fix.** The suggestion is generated from the flagged code where possible (for instance an f-string query is rewritten with placeholders) and otherwise is a
+   template for that language and framework. Treat it as a starting point and read it before pasting.
+
+What is deliberately **not** there: whole-program analysis across files, type information, framework configuration (middleware order, route tables defined elsewhere),
+and runtime behaviour. Code that leans on those can hide flaws from it, or make it ask for checks that exist somewhere it cannot see.
+
+## Optional AI review
+
+The static engine decides what is a finding. The model only comments on it: is it real, how would it be exploited, a corrected snippet. It may also list a
+few extra things worth a look, shown separately as unverified. **The model can never remove a finding or change a severity or the score.**
+
+Why that rule exists: in a first try that sent only five lines of code per finding, a 7B local model (`qwen2.5:7b-instruct`) called all three real flaws in
+[examples/refund_api.py](examples/refund_api.py) "likely false positives". After the prompt was changed to include the whole surrounding function, the same
+model confirmed all three with correct exploit descriptions. Small models are inconsistent on logic flaws, so their opinion is advice only.
+
+| Provider | Set up | Where your code goes |
+|---|---|---|
+| Ollama (default) | [Install Ollama](https://ollama.com), then `ollama pull qwen2.5-coder:7b` (or use a model you already have) | Stays on your computer |
+| OpenAI or any OpenAI-compatible server | `OPENAI_API_KEY` in `.env`; `CODESCAN_OPENAI_BASE_URL` for LM Studio, vLLM, Groq and others | Sent to that service |
+| Anthropic | `ANTHROPIC_API_KEY` in `.env` | Sent to Anthropic |
+
+Copy [.env.example](.env.example) to `.env` for the settings (`.env` is git-ignored). Tick **AI review** in the page, or pass `--ai ollama` on the command line.
+Remote providers run only after you tick "send my code to this remote API" (or pass `--allow-remote`). Code is sent to the model as untrusted data, the reply must be JSON,
+the verdict is checked against an allow-list, and text is length-limited before it reaches the page. At most 10 findings are reviewed per request.
+
+## How accurate is it?
+
+Two labelled sets live in [benchmark/](benchmark/). A line ending in `VULN: rule` must be reported with that rule on that line; any other finding is a false positive.
+Only medium and high confidence findings count. Reproduce with `python benchmark/eval.py` and `python benchmark/eval.py --holdout`.
+
+| Set | Cases (expected findings) | Found | False positives |
+|---|---|---|---|
+| Regression corpus (`benchmark/cases`, Python 28, JS 21, Java 12, Go 9, PHP 12, Ruby 14, C# 10, C 6) | 112 | 112 | 0 |
+| Held-out set (`benchmark/holdout`), **first run** before any fix | 39 | 35 | 3 |
+| Same held-out set after I fixed what it exposed | 39 | 39 | 0 |
+
+Read these numbers with care. I wrote both sets myself, next to the rules; the regression corpus was used to tune them, and the held-out set stopped being independent the moment I fixed its misses.
+The honest figure for new code is the first held-out run: 35 of 39 expected findings (recall 0.90) and 3 false positives (precision 0.92), on 39 cases I thought of.
+That says nothing about how it behaves on a large real project, and the tests only keep the same cases from regressing (`tests/test_benchmark.py`).
+The claim I can make is narrower: it catches the flaw classes above in the shapes covered here, and it explains each finding well enough that you can judge it quickly.
+
+## Run it in the cloud (optional)
+
+The same code runs as an AWS Lambda behind API Gateway, with scan history in DynamoDB. The cloud version has the static scanner and the page only: the AI layer and example
+files exist in the local server, because API keys should not live in a public function. Cost is pay-per-request (Lambda, API Gateway and DynamoDB have free tiers); set a billing alert first.
+
 ```mermaid
 flowchart LR
     B[Browser] -->|HTTPS| A[API Gateway HTTP API<br/>throttled 5 rps, burst 10]
-    A -->|GET /| L[Lambda, Python 3.12<br/>src/app.py + src/scanner.py]
-    A -->|GET and POST /scan| L
-    L -->|put + query<br/>score, count, TTL only| D[(DynamoDB<br/>Scans, TTL 30 days)]
-    L -.->|logs, 30 day retention| C[CloudWatch Logs]
-    C -.-> M[Error and throttle alarms]
+    A -->|GET /, GET and POST /scan| L[Lambda, Python 3.12, arm64<br/>src/app.py + src/codescan/]
+    L -->|score, count, TTL only| D[(DynamoDB<br/>TTL 30 days)]
+    L -.-> C[CloudWatch Logs + error / throttle alarms]
 ```
 
-- **API Gateway HTTP API** has two routes, `/` (the page) and `/scan`, with a default throttle of 5 requests/s and a burst of 10.
-- **Lambda** ([src/app.py](src/app.py)) serves the single-page UI from [src/index.html](src/index.html) and handles scans. The function runs on arm64.
-- **Scanner** ([src/scanner.py](src/scanner.py)) parses the code with `ast` and walks the tree. Syntax errors return HTTP 400.
-- **DynamoDB** table `Scans` (on-demand billing, key `user` + `at`) stores only the score, finding count and a TTL timestamp (30 days).
-  Submitted code is never stored.
-- **CloudWatch**: the function's log group keeps logs for 30 days, and two alarms fire on Lambda errors and throttles (they have no notification target configured).
+Steps, exactly:
 
-## Security measures
-- **Least-privilege IAM**: the function can only `dynamodb:PutItem` and `dynamodb:Query` on the one table.
-- **Input limits**: code over 100 KB (measured in bytes) is rejected with 413, as are request bodies over 200 KB. `code` must be a string.
-  Only `GET` and `POST` are accepted on `/scan` and only `GET` on `/`.
-- **Strict CSP without `unsafe-inline`**: `default-src 'none'`, with the page's own inline script and style allowed by SHA-256 hash
-  (computed from [src/index.html](src/index.html) at startup). Plus `frame-ancestors 'none'`, `base-uri 'none'`, `form-action 'none'`, `X-Frame-Options`,
-  `X-Content-Type-Options`, `Referrer-Policy`, `Strict-Transport-Security`, `Permissions-Policy`, COOP/CORP and `Cache-Control: no-store`.
-- **DOM-safe rendering**: results are written with `textContent`, never `innerHTML`.
-- **No code stored**: only the score and count are saved. If the history write fails, the scan result is still returned.
-- **Generic errors**: unexpected failures are logged to CloudWatch and the client only sees "Internal error".
-- **Throttling** at the API Gateway stage.
-- **CI security lint**: [bandit](https://bandit.readthedocs.io/) runs on this project's own code in CI.
+1. Create an AWS account. In *Billing*, create a budget alert (for example 5 USD).
+2. In IAM create a deployer user (not the root user) with permission to create CloudFormation stacks, Lambda, API Gateway, DynamoDB, IAM roles and CloudWatch resources, and an access key for it.
+3. Install Python 3.12, the [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) and the [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html).
+4. `aws configure` and enter the access key, secret and a region (the CI uses `ap-south-1`).
+5. In this folder: `sam validate --lint`, then `sam build`, then `sam deploy --guided`.
+   Stack name: `codescan`. Accept the defaults, and answer **y** to "has no authentication. Is this okay?" (see the warning below).
+6. Open the `Url` printed under *Outputs*.
+7. To remove everything and stop all charges: `sam delete`.
+
+Warning: the API has **no login**. Anyone who has the URL can use it, limited only by the throttle (5 requests per second, burst 10). Do not deploy it with anything you are not willing to expose,
+or add an authorizer to the API in [template.yaml](template.yaml) first. Submitted code is never stored; only the score, finding count and a 30 day expiry are.
+
+Cloud hardening already in the template: least-privilege IAM (`PutItem` and `Query` on one table), 30-day log retention, alarms on errors and throttles (no notification target is configured; add an SNS topic if you want emails),
+a Content-Security-Policy without `unsafe-inline` (the page's script and style are allowed by hash), standard security headers, byte limits on input (100 KB per file, 20 files, 650 KB body), generic error messages, and the page writes results with `textContent`, never `innerHTML`.
+
+## Project layout
+
+```
+src/codescan/     the engine
+  pyanalyzer.py   Python: syntax tree, data flow, handler logic checks
+  generic.py      the other languages: lexer output, statements, data flow, handler logic checks
+  specs.py        per-language knowledge as data: sources, sinks, sanitisers, framework patterns, fix templates
+  lexer.py        comment / string masking
+  rules.py        rule catalog (title, CWE, severity, explanation)
+  fixes.py        generated fix snippets for Python
+  llm.py          optional AI layer (Ollama, OpenAI-compatible, Anthropic) using urllib only
+  report.py, cli.py, engine.py, langs.py, finding.py
+src/app.py        the Lambda handler (also used by the local server)
+src/index.html    the page
+local_server.py   local server: the handler plus /examples and the AI routes
+examples/         sample vulnerable files in each language
+benchmark/        labelled corpus, held-out set and the evaluation script
+tests/            pytest suite
+template.yaml     AWS SAM template
+```
+
+To add a framework or library for one of the non-Python languages, add its patterns to [src/codescan/specs.py](src/codescan/specs.py) and a labelled case to `benchmark/cases`.
 
 ## Tests and CI
+
 ```
 pip install -r requirements-dev.txt
 python -m pytest
 ```
-- [tests/test_scanner.py](tests/test_scanner.py): one test per original rule, a safe-code case and a syntax-error case.
-- [tests/test_scanner_extended.py](tests/test_scanner_extended.py): import aliases, the newer rules and false-positive handling.
-- [tests/test_app.py](tests/test_app.py): the handler (security headers and CSP hashes, input limits, methods, base64 bodies, no code stored, error handling) with DynamoDB mocked.
 
-[GitHub Actions](.github/workflows/ci.yml) runs the tests, bandit and `sam validate --lint`. Dependabot is enabled for actions and pip.
-
-## Deploy
-1. Create an AWS account and set a billing budget alert.
-2. In IAM, create a user for deploying (not root) and an access key.
-3. Install the AWS CLI, AWS SAM CLI and Python 3.12.
-4. `aws configure` (region: ap-south-1)
-5. In this folder: `sam build` then `sam deploy --guided`
-   Stack name: codescan. Accept defaults, but answer **y** to "has no authentication. Is this okay?"
-6. Open the `Url` printed at the end.
-
-Remove everything: `sam delete`
+The suite covers the Python data flow (aliases, helper functions, sanitisers, false-positive cases), the handler logic checks, each language, comment/string masking, the CLI, the Lambda handler
+(headers, limits, error handling), the AI layer against a fake local model server, and the two benchmark sets as regression guards.
+[GitHub Actions](.github/workflows/ci.yml) runs the tests, [bandit](https://bandit.readthedocs.io/) on this project's own code and `sam validate --lint`.
 
 ## Limits
-Python only, rule-based, no data-flow analysis: a rule fires on the shape of the code, not on where a value came from, so it can
-miss real issues and flag safe code. No login: history is tied to a random browser ID. Submitted code is not stored.
+
+- It is a reviewer's assistant, not a proof of safety. "No findings" means these checks found nothing.
+- No flow between files, no types, no framework configuration. A check enforced by middleware or a base class in another file looks missing to it.
+- Python is the most precise (real syntax tree); the other languages use a lighter statement-level analysis and are less precise.
+- Dependencies (known-vulnerable packages) and infrastructure files are not scanned.
+- Fix snippets are templates built from the flagged code; always review them.
