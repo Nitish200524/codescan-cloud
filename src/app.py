@@ -9,11 +9,14 @@ import time
 import traceback
 import uuid
 
-from scanner import scan
+from codescan import scan_files
+from codescan.langs import SUPPORTED
 
 PAGE = pathlib.Path(__file__).with_name('index.html').read_text(encoding='utf-8')
-MAX_CODE_BYTES = 100_000          # the advertised 100 KB limit, measured in bytes
-MAX_BODY_BYTES = 200_000          # reject absurd request bodies before parsing JSON
+MAX_CODE_BYTES = 100_000          # per file, measured in bytes
+MAX_FILES = 20
+MAX_BODY_BYTES = 650_000          # reject absurd request bodies before parsing JSON
+MAX_FINDINGS = 200
 HISTORY_TTL_DAYS = 30
 CLIENT_ID = re.compile(r'[0-9a-f-]{36}')
 
@@ -90,22 +93,34 @@ def route(event):
     if event.get('isBase64Encoded'):
         raw = base64.b64decode(raw).decode('utf-8', 'replace')
     if len(raw.encode('utf-8')) > MAX_BODY_BYTES:
-        return reply(413, {'error': 'File too large (100 KB max)'})
+        return reply(413, {'error': 'Request too large (100 KB per file, 20 files)'})
     try:
-        code = json.loads(raw)['code']
-        if not isinstance(code, str):
-            raise TypeError('code must be a string')
-        if len(code.encode('utf-8')) > MAX_CODE_BYTES:
-            return reply(413, {'error': 'File too large (100 KB max)'})
-        findings = scan(code)[:100]
-    except (SyntaxError, ValueError, KeyError, TypeError, RecursionError, MemoryError):
-        return reply(400, {'error': 'Could not parse that as Python code'})
-
-    score = max(0, 100 - sum(20 if f['severity'] == 'High' else 10 for f in findings))
+        payload = json.loads(raw)
+        files = payload['files'] if 'files' in payload else [{'name': '', 'code': payload['code']}]
+        language = payload.get('language')
+        if not isinstance(files, list) or not 1 <= len(files) <= MAX_FILES:
+            return reply(400, {'error': f'Send between 1 and {MAX_FILES} files'})
+        clean = []
+        for f in files:
+            if not isinstance(f, dict) or not isinstance(f.get('code'), str):
+                raise TypeError('code must be a string')
+            if len(f['code'].encode('utf-8')) > MAX_CODE_BYTES:
+                return reply(413, {'error': 'File too large (100 KB max per file)'})
+            name = f.get('name', '')
+            clean.append({'name': name[:120] if isinstance(name, str) else '', 'code': f['code'],
+                          'language': f.get('language') if f.get('language') in SUPPORTED else None})
+        if language is not None and language not in SUPPORTED:
+            language = None
+        result = scan_files(clean, language)
+    except (ValueError, KeyError, TypeError, RecursionError, MemoryError, AttributeError):
+        return reply(400, {'error': 'Could not read that request'})
+    if not result['files']:
+        return reply(400, {'error': 'Could not parse that as Python code: ' + '; '.join(e['error'] for e in result['errors'])})
+    result['findings'] = result['findings'][:MAX_FINDINGS]
     now = int(time.time())
     try:   # history is best-effort: a storage problem must not hide the scan result
-        table().put_item(Item={'user': user, 'at': f'{now}-{uuid.uuid4().hex[:6]}', 'score': score,
-                               'count': len(findings), 'ttl': now + HISTORY_TTL_DAYS * 86400})
+        table().put_item(Item={'user': user, 'at': f'{now}-{uuid.uuid4().hex[:6]}', 'score': result['score'],
+                               'count': len(result['findings']), 'files': len(result['files']), 'ttl': now + HISTORY_TTL_DAYS * 86400})
     except Exception:
         traceback.print_exc()
-    return reply(200, {'score': score, 'findings': findings})
+    return reply(200, result)

@@ -48,7 +48,7 @@ def test_scan_scores_and_does_not_store_code(monkeypatch):
     body = json.loads(r["body"])
     assert body["score"] == 80 and len(body["findings"]) == 1
     assert "eval" not in json.dumps(stored)
-    assert set(stored[0]) == {"user", "at", "score", "count", "ttl"}
+    assert set(stored[0]) == {"user", "at", "score", "count", "files", "ttl"}
 
 
 # ---- hardening -------------------------------------------------------------------------
@@ -112,6 +112,47 @@ def test_unexpected_error_returns_generic_500(monkeypatch):
     def boom(_):
         raise RuntimeError("secret internal detail")
 
-    monkeypatch.setattr(app, "scan", boom)
+    monkeypatch.setattr(app, "scan_files", lambda *a, **k: boom(None))
     r = app.handler(event(body={"code": "x=1"}), None)
     assert r["statusCode"] == 500 and "secret internal detail" not in r["body"]
+
+
+def test_multi_file_scan_with_languages(monkeypatch):
+    monkeypatch.setattr(app, "table", lambda: type("T", (), {"put_item": lambda self, Item: None})())
+    files = [{"name": "a.js", "code": "app.get('/x', (req, res) => { db.query('select * from t where a=' + req.query.a) })"},
+             {"name": "b.py", "code": "eval(x)\n"}]
+    r = app.handler(event(body={"files": files}), None)
+    body = json.loads(r["body"])
+    assert r["statusCode"] == 200 and len(body["files"]) == 2
+    assert {f["file"] for f in body["findings"]} == {"a.js", "b.py"}
+
+
+def test_bad_python_in_one_file_is_reported_not_fatal(monkeypatch):
+    monkeypatch.setattr(app, "table", lambda: type("T", (), {"put_item": lambda self, Item: None})())
+    files = [{"name": "ok.py", "code": "eval(x)\n"}, {"name": "bad.py", "code": "def (:\n"}]
+    body = json.loads(app.handler(event(body={"files": files}), None)["body"])
+    assert len(body["files"]) == 1 and body["errors"][0]["name"] == "bad.py"
+
+
+def test_too_many_files_rejected():
+    files = [{"name": f"{i}.py", "code": "x=1"} for i in range(21)]
+    assert app.handler(event(body={"files": files}), None)["statusCode"] == 400
+
+
+def test_file_over_limit_rejected():
+    assert app.handler(event(body={"files": [{"name": "a.py", "code": "x" * 100_001}]}), None)["statusCode"] == 413
+
+
+def test_bad_shapes_are_400_not_500():
+    for body in ({"files": "nope"}, {"files": [1]}, {"files": [{"code": 5}]}, {"nothing": 1}):
+        assert app.handler(event(body=body), None)["statusCode"] == 400
+
+
+def test_page_csp_has_hashes_and_no_unsafe_inline():
+    csp = app.handler(event("GET", "/"), None)["headers"]["content-security-policy"]
+    assert "unsafe-inline" not in csp and "sha256-" in csp
+
+
+def test_page_never_uses_innerhtml_or_inline_handlers():
+    page = app.PAGE
+    assert "innerHTML" not in page and " onclick=" not in page and " style=" not in page

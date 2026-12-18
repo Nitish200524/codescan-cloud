@@ -1,25 +1,295 @@
-<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CodeScan Cloud</title>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CodeScan - code review that follows the data</title>
 <style>
-body{margin:0;background:#0b1020;color:#e6e9f5;font:15px system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:24px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}@media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}}
-h1{grid-column:1/-1;margin:0}h1 span{color:#6ee7b7}.p{background:#141b33;border:1px solid #26304f;border-radius:14px;padding:16px;min-width:0}
-textarea{width:100%;height:420px;box-sizing:border-box;background:#080c18;color:#d5f5e3;border:1px solid #26304f;border-radius:8px;padding:12px;font:13px monospace}
-button{background:#6ee7b7;border:0;border-radius:8px;padding:10px 22px;font-weight:700;cursor:pointer;margin-left:8px}
-#score{font-size:48px;font-weight:800}.f{border-left:4px solid #fbbf24;background:#0e1428;border-radius:8px;padding:10px 12px;margin:10px 0}.High{border-color:#f87171}
-pre{overflow:auto;color:#fca5a5}.fix{color:#6ee7b7}
+:root{--bg:#f6f7f9;--card:#fff;--ink:#14181f;--mute:#5d6675;--line:#e1e5eb;--accent:#1f6feb;--code:#0f141b;--codeink:#d6deeb;
+--crit:#a21caf;--high:#d92d20;--med:#d97706;--low:#2563eb;--ok:#15803d}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1117;--card:#161b22;--ink:#e6edf3;--mute:#8b96a5;--line:#2a313c;--accent:#58a6ff;--code:#0a0d12;--codeink:#d6deeb;
+--crit:#e879f9;--high:#f87171;--med:#fbbf24;--low:#60a5fa;--ok:#4ade80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{padding:20px 24px 8px;max-width:1280px;margin:0 auto}
+h1{margin:0;font-size:24px;letter-spacing:-.3px}
+h1 span{color:var(--accent)}
+.sub{color:var(--mute);margin:4px 0 0;max-width:760px}
+main{max-width:1280px;margin:0 auto;padding:12px 24px 40px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+label{font-size:13px;color:var(--mute)}
+select,input[type=text],button,textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+button{cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;padding:8px 18px}
+button.primary:disabled{opacity:.6;cursor:wait}
+button.small{padding:3px 9px;font-size:13px}
+textarea{width:100%;height:380px;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--code);color:var(--codeink);border-color:var(--line);resize:vertical;tab-size:4;white-space:pre}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 8px}
+.tab{padding:3px 10px;border-radius:999px;border:1px solid var(--line);font-size:13px;cursor:pointer;background:var(--card)}
+.tab.on{border-color:var(--accent);color:var(--accent);font-weight:600}
+.tab b{color:var(--mute);font-weight:400;margin-left:6px;cursor:pointer}
+.hint{color:var(--mute);font-size:13px;margin:8px 0 0}
+.drop{border:2px dashed var(--line);border-radius:10px;padding:8px 12px;color:var(--mute);font-size:13px;text-align:center}
+.drop.over{border-color:var(--accent);color:var(--accent)}
+.score{display:flex;align-items:center;gap:18px;margin-bottom:12px}
+.ring{width:84px;height:84px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--c,var(--ok)) calc(var(--p,0)*1%),var(--line) 0)}
+.ring div{width:64px;height:64px;border-radius:50%;background:var(--card);display:grid;place-items:center;font-size:24px;font-weight:700}
+.chip{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid currentColor;cursor:pointer;user-select:none;background:transparent}
+.chip.off{opacity:.35}
+.chip.Critical,.sev.Critical{color:var(--crit)}.chip.High,.sev.High{color:var(--high)}.chip.Medium,.sev.Medium{color:var(--med)}.chip.Low,.sev.Low{color:var(--low)}
+.finding.Critical{border-left-color:var(--crit)}.finding.High{border-left-color:var(--high)}.finding.Medium{border-left-color:var(--med)}.finding.Low{border-left-color:var(--low)}
+.finding{border:1px solid var(--line);border-left:4px solid var(--line);border-radius:10px;padding:12px 14px;margin:12px 0;background:var(--card)}
+.finding h3{margin:0 0 2px;font-size:16px;color:var(--ink)}
+.meta{color:var(--mute);font-size:12.5px}
+.sev{font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.4px;margin-right:6px}
+pre.code{background:var(--code);color:var(--codeink);border-radius:8px;padding:8px 0;margin:10px 0;overflow:auto;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+pre.code .ln{display:block;padding:0 12px;white-space:pre}
+pre.code .ln.hit{background:rgba(248,81,73,.22);box-shadow:inset 3px 0 0 var(--high)}
+pre.code .n{color:#6b7686;display:inline-block;width:34px;user-select:none}
+pre.fix{background:var(--code);color:#a7f3d0;border-radius:8px;padding:10px 12px;margin:6px 0;overflow:auto;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre}
+.lbl{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--mute);margin:10px 0 2px}
+.flow{margin:4px 0 0;padding:0;list-style:none}
+.flow li{margin:2px 0;font-size:13.5px}
+.flow li::before{content:"\2192  ";color:var(--accent)}
+.flow code,.detail code,p code{background:rgba(127,127,127,.15);padding:0 4px;border-radius:4px;font-size:12.5px}
+.ai{margin-top:10px;border:1px dashed var(--accent);border-radius:8px;padding:8px 10px;font-size:13.5px}
+.ai .v{font-weight:700}
+.v.confirmed{color:var(--high)}.v.likely_false_positive{color:var(--ok)}.v.unsure{color:var(--med)}
+.files{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0}
+.files td,.files th{text-align:left;padding:3px 6px;border-bottom:1px solid var(--line)}
+.empty{text-align:center;color:var(--mute);padding:30px 10px}
+.err{color:var(--high);font-size:13.5px;margin:6px 0}
+.hist{font-size:13px;color:var(--mute);margin:0;padding-left:18px}
+.badge{font-size:11px;border:1px solid var(--line);border-radius:6px;padding:0 6px;color:var(--mute);margin-left:6px}
+.tools{margin-left:auto}
+.mt{margin-top:12px}
+.bold{font-weight:700}
 </style>
-<main><h1>CodeScan <span>Cloud</span></h1>
-<section class="p"><input type="file" id="file" accept=".py"><button id="go">Scan</button><p><textarea id="code" placeholder="Paste Python code here"></textarea></p></section>
-<section class="p"><div id="score">–</div><div id="out">Results appear here.</div><h3>Recent scans</h3><div id="hist"></div></section></main>
+</head>
+<body>
+<header>
+<h1>Code<span>Scan</span></h1>
+<p class="sub">A code reviewer that follows user input from where it enters to where it hurts, and checks the logic around it: who may call this, whose record is it, can the amount be changed, can it run twice. Python, JavaScript, TypeScript, Java, Go, PHP, Ruby, C#, C and C++.</p>
+</header>
+<main>
+<section class="card" id="left">
+<div class="row">
+<label for="lang">Language</label><select id="lang"></select>
+<label for="ex">Example</label><select id="ex"><option value="">choose...</option></select>
+<span class="tools"><button id="clear" class="small">Clear</button></span>
+</div>
+<div class="tabs" id="tabs"></div>
+<textarea id="code" spellcheck="false" placeholder="Paste code here, drop files on this box, or pick an example..."></textarea>
+<div class="drop" id="drop">Drop up to 20 files here, or <button class="small" id="pick">choose files</button><input type="file" id="file" multiple hidden></div>
+<div class="row mt">
+<button class="primary" id="scan">Scan</button>
+<span id="aibox" hidden>
+<label><input type="checkbox" id="useai"> AI review</label>
+<select id="prov"></select>
+<input type="text" id="model" placeholder="model (optional)" size="16">
+<label id="remotewrap" hidden><input type="checkbox" id="remote"> send my code to this remote API</label>
+</span>
+</div>
+<p class="hint" id="aihint"></p>
+<div class="err" id="err" role="alert"></div>
+<div class="lbl">Recent scans (this browser)</div>
+<ul class="hist" id="hist"><li>none yet</li></ul>
+</section>
+<section class="card" id="right">
+<div id="out"><div class="empty">Results appear here.<br>Try an example, for instance <b>refund_api.py</b>.</div></div>
+</section>
+</main>
 <script>
-const $=id=>document.getElementById(id);
-let id;try{id=localStorage.cid||(localStorage.cid=crypto.randomUUID())}catch(e){id=crypto.randomUUID()}
-const api=(o={})=>fetch('/scan',{...o,headers:{'x-client-id':id}}).then(r=>r.json());
-const el=(t,x,c,p)=>{const e=document.createElement(t);e.textContent=x;e.className=c||'';p.append(e);return e};
-async function history(){const h=await api();$('hist').replaceChildren();h.forEach(s=>el('div',new Date(parseInt(s.at)*1000).toLocaleString()+': score '+s.score+', '+s.count+' issues','',$('hist')))}
-$('file').onchange=async e=>$('code').value=await e.target.files[0].text();
-$('go').onclick=async()=>{const r=await api({method:'POST',body:JSON.stringify({code:$('code').value})});const o=$('out');o.replaceChildren();
-if(r.error||!r.findings){o.textContent=r.error||r.message;return}
-$('score').textContent=r.score+'/100';if(!r.findings.length)o.textContent='No issues found by these rules.';
-for(const f of r.findings){const d=el('div','','f '+f.severity,o);el('b',f.severity+' · '+f.title+' · '+f.cwe+' · line '+f.line,'',d);el('pre',f.code,'',d);el('div','Fix: '+f.fix,'fix',d)}history()};
-history();
+(function(){
+'use strict';
+var $=function(id){return document.getElementById(id)};
+var LANGS={python:'Python',javascript:'JavaScript',typescript:'TypeScript',java:'Java',go:'Go',php:'PHP',ruby:'Ruby',csharp:'C#',c:'C',cpp:'C++'};
+var EXT={py:'python',js:'javascript',jsx:'javascript',mjs:'javascript',cjs:'javascript',ts:'typescript',tsx:'typescript',java:'java',go:'go',php:'php',rb:'ruby',cs:'csharp',c:'c',h:'c',cpp:'cpp',cc:'cpp',hpp:'cpp',cxx:'cpp'};
+var SEVS=['Critical','High','Medium','Low'];
+var cid=localStorage.getItem('cid');
+if(!cid){cid=(crypto.randomUUID?crypto.randomUUID():'123e4567-e89b-12d3-a456-426614174000');localStorage.setItem('cid',cid)}
+var files=[{name:'snippet',code:''}],active=0,result=null,hidden={},aiNotes=null,aiStatus=null;
+
+function h(tag,attrs){
+  var e=document.createElement(tag);
+  if(attrs)for(var k in attrs){if(k==='class')e.className=attrs[k];else if(k==='text')e.textContent=attrs[k];else e.setAttribute(k,attrs[k])}
+  for(var i=2;i<arguments.length;i++){var c=arguments[i];if(c==null)continue;e.appendChild(typeof c==='string'?document.createTextNode(c):c)}
+  return e;
+}
+function clear(n){while(n.firstChild)n.removeChild(n.firstChild)}
+function api(path,opt){opt=opt||{};opt.headers=Object.assign({'x-client-id':cid,'content-type':'application/json'},opt.headers||{});return fetch(path,opt)}
+function ext(n){var m=/\.([A-Za-z0-9]+)$/.exec(n||'');return m?EXT[m[1].toLowerCase()]:null}
+
+/* ---------- input ---------- */
+var sel=$('lang');sel.appendChild(h('option',{value:'',text:'Auto-detect'}));
+Object.keys(LANGS).forEach(function(k){sel.appendChild(h('option',{value:k,text:LANGS[k]}))});
+function renderTabs(){
+  var t=$('tabs');clear(t);
+  files.forEach(function(f,i){
+    var tab=h('span',{class:'tab'+(i===active?' on':''),text:f.name||'file'});
+    tab.addEventListener('click',function(){files[active].code=$('code').value;active=i;renderTabs();$('code').value=files[i].code});
+    if(files.length>1){var x=h('b',{text:'\u00d7',title:'remove'});x.addEventListener('click',function(ev){ev.stopPropagation();files.splice(i,1);active=Math.min(active,files.length-1);renderTabs();$('code').value=files[active].code});tab.appendChild(x)}
+    t.appendChild(tab);
+  });
+  var add=h('span',{class:'tab',text:'+ file'});
+  add.addEventListener('click',function(){if(files.length>=20)return;files[active].code=$('code').value;files.push({name:'file'+(files.length+1),code:''});active=files.length-1;renderTabs();$('code').value=''});
+  t.appendChild(add);
+}
+$('code').addEventListener('input',function(){files[active].code=this.value});
+$('clear').addEventListener('click',function(){files=[{name:'snippet',code:''}];active=0;renderTabs();$('code').value='';$('out').replaceChildren(h('div',{class:'empty',text:'Results appear here.'}));result=null;$('err').textContent=''});
+function addFiles(list){
+  var reads=Array.prototype.slice.call(list).slice(0,20).map(function(f){return f.text().then(function(t){return {name:f.name,code:t.slice(0,100000)}})});
+  Promise.all(reads).then(function(fs){
+    if(files.length===1&&!files[0].code.trim())files=[];
+    fs.forEach(function(f){if(files.length<20)files.push(f)});
+    if(!files.length)files=[{name:'snippet',code:''}];
+    active=files.length-1;renderTabs();$('code').value=files[active].code;
+  });
+}
+$('pick').addEventListener('click',function(){$('file').click()});
+$('file').addEventListener('change',function(){addFiles(this.files);this.value=''});
+['dragover','dragenter'].forEach(function(ev){document.addEventListener(ev,function(e){e.preventDefault();$('drop').classList.add('over')})});
+['dragleave','drop'].forEach(function(ev){document.addEventListener(ev,function(e){e.preventDefault();$('drop').classList.remove('over');if(ev==='drop'&&e.dataTransfer&&e.dataTransfer.files.length)addFiles(e.dataTransfer.files)})});
+
+/* ---------- examples (only the local server has them) ---------- */
+var examples=[];
+api('/examples').then(function(r){return r.ok?r.json():[]}).then(function(list){
+  if(!Array.isArray(list)||!list.length){$('ex').parentNode.removeChild($('ex'));return}
+  examples=list;list.forEach(function(e,i){$('ex').appendChild(h('option',{value:String(i),text:e.name}))});
+  var want=new URLSearchParams(location.search).get('example');
+  if(want){var i=list.findIndex(function(e){return e.name===want});if(i>=0){$('ex').value=String(i);loadExample(i)}}
+}).catch(function(){var e=$('ex');if(e&&e.parentNode)e.parentNode.removeChild(e)});
+function loadExample(i){var e=examples[i];if(!e)return;files=[{name:e.name,code:e.code}];active=0;renderTabs();$('code').value=e.code;sel.value=''}
+$('ex').addEventListener('change',function(){if(this.value!=='')loadExample(+this.value)});
+
+/* ---------- AI (local server only) ---------- */
+api('/ai/status').then(function(r){return r.ok?r.json():null}).then(function(s){
+  if(!s||!s.providers)return;aiStatus=s;$('aibox').hidden=false;
+  Object.keys(s.providers).forEach(function(k){var p=s.providers[k];$('prov').appendChild(h('option',{value:k,text:k+(p.available?'':' (not set up)')}))});
+  if(s.default)$('prov').value=s.default;provChanged();
+}).catch(function(){});
+function provChanged(){
+  var p=aiStatus&&aiStatus.providers[$('prov').value];if(!p)return;
+  $('remotewrap').hidden=!p.remote;
+  $('model').placeholder=p.default_model?('model, default '+p.default_model):'model (optional)';
+  $('aihint').textContent=p.available?(p.remote?'This provider is a remote service: your code leaves this computer when you tick the box.':'Runs on this computer. Nothing is sent anywhere.'):(p.hint||'Not available.');
+}
+$('prov').addEventListener('change',provChanged);
+
+/* ---------- scan ---------- */
+$('scan').addEventListener('click',function(){
+  files[active].code=$('code').value;$('err').textContent='';
+  var use=files.filter(function(f){return f.code.trim()});
+  if(!use.length){$('err').textContent='Paste some code first.';return}
+  var body={files:use.map(function(f){return {name:f.name,code:f.code}})};
+  if(sel.value)body.language=sel.value;
+  var btn=this;btn.disabled=true;btn.textContent='Scanning...';aiNotes=null;
+  api('/scan',{method:'POST',body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})}).then(function(x){
+    btn.disabled=false;btn.textContent='Scan';
+    if(!x.ok){$('err').textContent=x.j.error||'Scan failed';return}
+    result=x.j;hidden={};render();loadHistory();
+    if($('useai').checked&&!$('aibox').hidden)runAi(body);
+  }).catch(function(){btn.disabled=false;btn.textContent='Scan';$('err').textContent='Could not reach the server.'});
+});
+function runAi(body){
+  var note=h('div',{class:'hint',id:'ainote',text:'Asking the AI for a second opinion on each finding (can take a minute with a local model)...'});
+  $('out').insertBefore(note,$('out').firstChild);
+  body.provider=$('prov').value;body.model=$('model').value.trim();body.allow_remote=$('remote').checked;
+  api('/ai',{method:'POST',body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})}).then(function(x){
+    if(!x.ok){note.textContent=x.j.error||'AI review failed';return}
+    aiNotes=x.j;
+    (result.findings||[]).forEach(function(f){var m=x.j.annotations.filter(function(a){return a.rule===f.rule&&a.line===f.line&&(a.file||'')===(f.file||'')})[0];if(m)f.ai=m.ai});
+    render();
+    var n=$('out').firstChild;
+    if(x.j.ai&&x.j.ai.errors)$('err').textContent='AI: '+(x.j.ai.error||'some requests failed');
+  }).catch(function(){note.textContent='AI review failed (is the model running?)'});
+}
+function loadHistory(){
+  api('/scan').then(function(r){return r.ok?r.json():[]}).then(function(items){
+    var ul=$('hist');clear(ul);if(!items.length){ul.appendChild(h('li',{text:'none yet'}));return}
+    items.slice(0,5).forEach(function(i){var d=new Date(parseInt(String(i.at).split('-')[0],10)*1000);ul.appendChild(h('li',{text:d.toLocaleTimeString()+' - score '+i.score+', '+i.count+' finding(s)'+(i.files>1?', '+i.files+' files':'')}))});
+  }).catch(function(){});
+}
+loadHistory();
+
+/* ---------- results ---------- */
+function scoreColor(s){return s>=80?'var(--ok)':s>=50?'var(--med)':'var(--high)'}
+function render(){
+  var out=$('out');clear(out);if(!result)return;
+  var s=result;
+  var ring=h('div',{class:'ring'},h('div',{text:String(s.score)}));
+  ring.style.setProperty('--p',String(s.score));ring.style.setProperty('--c',scoreColor(s.score));
+  var chips=h('div',{class:'row'});
+  SEVS.forEach(function(k){var n=(s.summary||{})[k]||0;var c=h('span',{class:'chip '+k+(hidden[k]?' off':''),text:k+' '+n});c.addEventListener('click',function(){hidden[k]=!hidden[k];render()});chips.appendChild(c)});
+  var tools=h('div',{class:'row'});
+  [['Markdown',exportMd],['JSON',exportJson],['SARIF',exportSarif]].forEach(function(p){var b=h('button',{class:'small',text:p[0]});b.addEventListener('click',p[1]);tools.appendChild(b)});
+  out.appendChild(h('div',{class:'score'},ring,h('div',null,h('div',{class:'bold',text:s.findings.length?(s.findings.length+' finding'+(s.findings.length>1?'s':'')):'No findings'}),chips,h('div',{class:'hint',text:'Export: '}) ,tools)));
+  if(s.errors&&s.errors.length)s.errors.forEach(function(e){out.appendChild(h('div',{class:'err',text:e.name+': '+e.error}))});
+  if(s.files&&s.files.length>1){
+    var t=h('table',{class:'files'});t.appendChild(h('tr',null,h('th',{text:'File'}),h('th',{text:'Language'}),h('th',{text:'Score'}),h('th',{text:'Findings'})));
+    s.files.forEach(function(f){t.appendChild(h('tr',null,h('td',{text:f.name||'snippet'}),h('td',{text:f.label||f.language}),h('td',{text:String(f.score)}),h('td',{text:String(f.count)})))});
+    out.appendChild(t);
+  }
+  if(!s.findings.length)out.appendChild(h('div',{class:'empty',text:'Nothing found by the static checks. That is not a proof the code is safe: review logic and dependencies too.'}));
+  s.findings.forEach(function(f){if(!hidden[f.severity])out.appendChild(card(f))});
+  if(aiNotes&&aiNotes.observations&&aiNotes.observations.length){
+    out.appendChild(h('div',{class:'lbl',text:'Extra things the AI noticed (not verified by the analyzer)'}));
+    aiNotes.observations.forEach(function(o){out.appendChild(h('div',{class:'finding Low'},h('div',{class:'meta',text:'line '+o.line+' - AI suggestion, check by hand'}),h('h3',{text:o.title}),h('p',{text:o.explanation})))});
+  }
+}
+function card(f){
+  var c=h('div',{class:'finding '+f.severity});
+  c.appendChild(h('h3',null,h('span',{class:'sev '+f.severity,text:f.severity}),f.title));
+  c.appendChild(h('div',{class:'meta',text:(f.file?f.file+':':'line ')+f.line+'  |  '+f.cwe+'  |  '+f.owasp+'  |  confidence '+f.confidence+(f.confidence==='medium'?' (pattern matched, no user input traced)':'')}));
+  var pre=h('pre',{class:'code'});
+  (f.context||[]).forEach(function(l){var row=h('span',{class:'ln'+(l.hit?' hit':'')},h('span',{class:'n',text:String(l.n)}),l.text);pre.appendChild(row)});
+  c.appendChild(pre);
+  c.appendChild(h('div',{class:'lbl',text:'Why it breaks here'}));
+  c.appendChild(h('p',{class:'detail',text:f.detail||f.why}));
+  if(f.detail)c.appendChild(h('p',{class:'meta',text:f.why}));
+  if(f.trace&&f.trace.length){
+    c.appendChild(h('div',{class:'lbl',text:'How the data gets there'}));
+    var ul=h('ul',{class:'flow'});f.trace.forEach(function(t){ul.appendChild(h('li',null,h('b',{text:'line '+t.line+': '}),t.note))});c.appendChild(ul);
+  }
+  c.appendChild(h('div',{class:'lbl',text:'How to fix it'}));
+  c.appendChild(h('p',{text:f.fix}));
+  if(f.fixed_code){
+    var fx=h('pre',{class:'fix',text:f.fixed_code});c.appendChild(fx);
+    var cp=h('button',{class:'small',text:'Copy suggestion'});cp.addEventListener('click',function(){if(navigator.clipboard)navigator.clipboard.writeText(f.fixed_code);cp.textContent='Copied'});c.appendChild(cp);
+  }
+  if(f.ai){
+    var say={confirmed:'AI agrees',likely_false_positive:'AI disagrees (the finding stands; check by hand, small models often miss logic flaws)',unsure:'AI is unsure'};
+    var a=h('div',{class:'ai'},h('span',{class:'v '+f.ai.verdict,text:(say[f.ai.verdict]||'AI')+' - '+f.ai.provider}),h('div',{text:f.ai.explanation}));
+    if(f.ai.fixed_code)a.appendChild(h('pre',{class:'fix',text:f.ai.fixed_code}));
+    c.appendChild(a);
+  }
+  return c;
+}
+
+/* ---------- export ---------- */
+function download(name,type,text){var a=h('a',{download:name,href:URL.createObjectURL(new Blob([text],{type:type}))});document.body.appendChild(a);a.click();document.body.removeChild(a)}
+function exportJson(){download('codescan-report.json','application/json',JSON.stringify(result,null,2))}
+function exportMd(){
+  var o=['# CodeScan report','','Score: **'+result.score+'/100**','']; 
+  result.findings.forEach(function(f){
+    o.push('## ['+f.severity+'] '+f.title+' ('+(f.file?f.file+':':'line ')+f.line+')','',f.cwe+' | '+f.owasp+' | confidence '+f.confidence,'','```',f.code,'```','',f.detail||f.why,'');
+    if(f.trace&&f.trace.length){o.push('Data flow:');f.trace.forEach(function(t){o.push('- line '+t.line+': '+t.note)});o.push('')}
+    o.push('**Fix:** '+f.fix,'');if(f.fixed_code)o.push('```',f.fixed_code,'```','');
+    if(f.ai)o.push('AI ('+f.ai.provider+'): '+f.ai.verdict+' - '+f.ai.explanation,'');
+  });
+  download('codescan-report.md','text/markdown',o.join('\n'));
+}
+function exportSarif(){
+  var lv={Critical:'error',High:'error',Medium:'warning',Low:'note'},rules={},res=[];
+  result.findings.forEach(function(f){rules[f.rule]={id:f.rule,name:f.title,shortDescription:{text:f.title},fullDescription:{text:f.why},help:{text:f.fix}};
+    res.push({ruleId:f.rule,level:lv[f.severity]||'warning',message:{text:f.title+(f.detail?': '+f.detail:'')},locations:[{physicalLocation:{artifactLocation:{uri:f.file||'input'},region:{startLine:f.line,endLine:f.end_line||f.line}}}]})});
+  download('codescan.sarif','application/json',JSON.stringify({version:'2.1.0','$schema':'https://json.schemastore.org/sarif-2.1.0.json',runs:[{tool:{driver:{name:'CodeScan',rules:Object.keys(rules).map(function(k){return rules[k]})}},results:res}]},null,2));
+}
+renderTabs();
+})();
 </script>
+</body>
+</html>
